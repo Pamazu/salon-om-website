@@ -7,9 +7,11 @@
 // Both worlds: the salon's pause (#pause) and Inner Work's twin (#c-pause), reached with the page's own world switch (task
 // 3a9e24cf). Usage: node pause.mjs <outdir> [m,g] [1440,390,3230] [webkit|chromium] [query, e.g. opt-pause=centred] [salon,coaching]
 import * as pw from 'playwright';
-import fs from 'node:fs'; import path from 'node:path';
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { serve, open, jump, wait, toWorld } from './lib.mjs';
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+// a file path, never the URL's pathname: on Windows that reads /C:/..., the server finds no page and the PC's Chromium saw a
+// blank one (3 Dec, task 8e22db42)
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [out = 'pause-shots', vs = 'm,g', ws = '1440,390,3230', eng = '', qs = '', wds = 'salon,coaching'] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const srv = await serve(REPO);

@@ -1,5 +1,5 @@
 // Real Safari through safaridriver (task 2846db82, CEO MA 16 Nov): what Playwright's WebKit cannot show, on the live pages.
-//   node run.mjs safari <mac|sim> [m,g] [films,sound,snap,visit]   (visit: a person's walk, VISIT_DWELL=2300,6000 ms)
+//   node run.mjs safari <mac|sim> [m,g] [films,sound,snap,visit,pause]   (visit: a person's walk, VISIT_DWELL=2300,6000 ms; pause: below)
 //   mac: Safari on macOS, its window at 1440 x 900 on the job's own screen (sDelegate --needs macos,own-screen gives
 //        SDELEGATE_SCREEN_FRAME; without one this refuses to open a window). sim: iOS Simulator Safari at iPhone size.
 // No packages: WebDriver over HTTP with Node's own fetch. Reuses r4.mjs's step ids, film timing (photo on at 1.5 s, the film
@@ -159,6 +159,7 @@ async function version(v) {
   // the visit walks first, from fresh loads, before the jumps below have asked every film to play
   if (WHAT.includes('visit')) for (const d of DWELLS) { r['visit' + d] = await visit(v, d); save(); }
   if (WHAT.includes('entry')) { r.entry = await entry(v); save(); }
+  if (WHAT.includes('pause')) { r.pause = await pause(v); save(); }
   r.steps = [];
   if (WHAT.includes('sound')) {
     r.instrument = await exec(instrument);
@@ -260,6 +261,47 @@ async function entry(v) {
     console.log('entry', v, id, ok ? 'pass' : 'FAIL', `film moving ${delay === null ? 'never' : delay + ' ms'} after the step came on screen, photo ${move ? move.photo : '-'}; at the end t ${last.ct} frames ${last.fr} paused ${last.paused} rs ${last.rs} held ${last.held} top ${last.top}`);
   }
   return { css: process.env.ENTRY_CSS || null, steps };
+}
+
+// pause (task 8e22db42): the pause, B · The breath, as qa/pause.mjs takes it (a strip of eleven frames through the section, then
+// 0.15 the room opening, 0.5 the in-breath full, 0.72 the out-breath with the question, 1 at rest), both worlds, in real Safari
+// in a window on the job's own screen, where its frames run (a hidden tab never runs the breath). Each point is also taken from
+// the display (as the person sees it) and reads the section's state and every visible heading letter still out of focus, so a
+// soft word is measured, not guessed.
+const screen = (name) => {
+  try {
+    if (sim) execFileSync('xcrun', ['simctl', 'io', sim.udid, 'screenshot', path.join(OUT, name)], { stdio: 'ignore' });
+    else if (res.window) { const w = res.window; execFileSync('/usr/sbin/screencapture', ['-x', `-R${w.x},${w.y},${w.width},${w.height}`, path.join(OUT, name)], { stdio: 'ignore' }); }
+  } catch (e) { res.notes.push(`screen ${name}: ${e.message}`.slice(0, 300)); }
+};
+async function pause(v) {
+  const out = [];
+  for (const world of ['salon', 'coaching']) {
+    const id = world === 'coaching' ? 'c-pause' : 'pause';
+    await wd('POST', S('/url'), { url: siteOf(v) }); await sleep(2500);
+    if (world === 'coaching') { await exec(() => document.querySelector('.worlds [data-to-world="coaching"]').click()); await sleep(2800); }
+    const g = await exec((id) => { const s = document.getElementById(id); return s && { y: s.getBoundingClientRect().top + scrollY, span: s.offsetHeight - innerHeight }; }, id);
+    if (!g) { out.push({ world, id, error: 'no #' + id }); console.log('pause', v, world, 'no #' + id); continue; }
+    const at = (t) => jump(Math.round(g.y + g.span * t));
+    for (let k = 0; k <= 10; k++) { await at(k / 10); await sleep(700); await shot(`${v}-${world}-strip-${k}.png`); }
+    const frames = [];
+    for (const t of [0.15, 0.5, 0.72, 1]) {
+      await at(t); await sleep(t === 1 ? 5200 : 1800);
+      const st = await exec((id) => {
+        const s = document.getElementById(id), cs = getComputedStyle(s), val = (n) => s.style.getPropertyValue(n).trim() || cs.getPropertyValue(n).trim();
+        const ls = [...s.querySelectorAll('[data-write] .l')], seen = ls.filter((l) => +getComputedStyle(l).opacity > 0.5);
+        const soft = seen.filter((l) => !/^(none|blur\(0px\)( brightness\(1\))?)$/.test(getComputedStyle(l).filter));
+        const op = {}; for (const c of ['ps__cue', 'ps__head', 'ps__sub', 'ps__coda']) { const e = s.querySelector('.' + c); op[c] = e ? Math.round(+getComputedStyle(e).opacity * 100) / 100 : null; }
+        return { cls: s.className, open: val('--open'), sc: val('--sc'), dim: val('--dim'), cue: (s.querySelector('.ps__cue') || {}).textContent || null, op,
+          letters: ls.length, seen: seen.length, soft: soft.length, softText: soft.map((l) => l.textContent).join(''),
+          softFilter: [...new Set(soft.map((l) => getComputedStyle(l).filter))].slice(0, 3) };
+      }, id);
+      await shot(`${v}-${world}-p${t}.png`); screen(`${v}-${world}-p${t}-screen.png`);
+      frames.push({ t, ...st }); console.log('pause', v, world, t, JSON.stringify(st));
+    }
+    out.push({ world, id, frames });
+  }
+  return out;
 }
 
 // r4.mjs snap(): the same six moves (lib.mjs pullWalk) on every section of this version taller than the window, found by id in
